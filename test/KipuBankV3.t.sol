@@ -659,7 +659,7 @@ contract KipuBankV3Test is Test {
                           ACCESS CONTROL TESTS
     //////////////////////////////////////////////////////////////*/
 
-    function testHasAdminRole() public {
+    function testHasAdminRole() public view {
         assertTrue(bank.hasRole(bank.ADMIN_ROLE(), admin));
         assertFalse(bank.hasRole(bank.ADMIN_ROLE(), user1));
     }
