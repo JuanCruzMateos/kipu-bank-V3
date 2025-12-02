@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.30;
 
+/**
+    @notice KipuBank V3 - Advanced Multi-Token Banking with Uniswap V2 Integration
+    @author Juan Cruz Mateos
+    @notice This contract is for educational purposes. DO NOT USE IN PRODUCTION.
+    @dev This contract is a banking system that allows users to deposit and withdraw USDC using Uniswap V2.
+ */
+
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import {AggregatorV3Interface} from "@chainlink/contracts/src/v0.8/interfaces/AggregatorV3Interface.sol";
 
 /// @notice Uniswap V2 Router Interface
 interface IUniswapV2Router02 {
@@ -25,11 +31,16 @@ interface IUniswapV2Router02 {
     function getAmountsOut(uint256 amountIn, address[] calldata path) external view returns (uint256[] memory amounts);
 
     function WETH() external pure returns (address);
+    
+    function factory() external pure returns (address);
 }
 
-/// @title KipuBank V3 - Advanced Multi-Token Banking with Uniswap V2 Integration
-/// @notice This contract is for educational purposes. DO NOT USE IN PRODUCTION.
-/// @author juancruzmateos
+/// @notice Uniswap V2 Factory Interface
+interface IUniswapV2Factory {
+    function getPair(address tokenA, address tokenB) external view returns (address pair);
+}
+
+
 contract KipuBankV3 is AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -47,42 +58,39 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
     /// @notice USDC token address for internal accounting (6 decimals)
     address public immutable i_usdcToken;
 
-    /// @notice Chainlink ETH/USD price feed address
-    AggregatorV3Interface public immutable i_ethUsdPriceFeed;
-
     /// @notice Uniswap V2 Router address
     IUniswapV2Router02 public immutable i_uniswapRouter;
-
-    /// @notice WETH address from Uniswap
+    
+    /// @notice Uniswap V2 Factory address
+    IUniswapV2Factory public immutable i_uniswapFactory;
+    
+    /// @notice WETH token address
     address public immutable i_weth;
-
-    /// @notice Maximum bank cap in USDC (6 decimals)
-    uint256 public immutable i_bankCap;
-
-    /// @notice Maximum withdrawal per transaction in USDC (6 decimals)
-    uint256 public immutable i_maxWithdrawalPerTx;
 
     /// @notice Slippage tolerance in basis points (e.g., 50 = 0.5%)
     uint256 public constant SLIPPAGE_TOLERANCE_BPS = 50;
+    
+    /// @notice Maximum bank cap in USDC (6 decimals)
+    uint256 public immutable i_bankCap;
+    
+    /// @notice Maximum withdrawal per transaction in USDC (6 decimals)
+    uint256 public immutable i_maxWithdrawalPerTx;
 
     // ============ STATE VARIABLES ============
 
-    /// @notice Total number of deposit operations performed
-    uint128 private s_totalNumberOfDeposits;
-
-    /// @notice Total number of withdrawal operations performed
-    uint128 private s_totalNumberOfWithdrawals;
-
-    /// @notice Current total bank balance in USDC (6 decimals)
-    uint256 private s_currentBankBalanceUsdc;
-
-    /// @notice Mapping of client address => USDC balance (6 decimals)
+    /// @notice User balances in USDC
     mapping(address => uint256) private s_balances;
-
-    /// @notice Mapping of token address => whether token is supported
-    mapping(address => bool) private s_supportedTokens;
-
-    /// @notice Emergency pause state
+    
+    /// @notice Total number of deposits
+    uint128 private s_totalNumberOfDeposits;
+    
+    /// @notice Total number of withdrawals
+    uint128 private s_totalNumberOfWithdrawals;
+    
+    /// @notice Current bank balance in USDC
+    uint256 private s_currentBankBalanceUsdc;
+    
+    /// @notice Whether the contract is paused
     bool private s_paused;
 
     // ============ EVENTS ============
@@ -113,14 +121,6 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
     /// @param usdcOut Amount of USDC received
     event KipuBank_Swap(address indexed tokenIn, uint256 amountIn, uint256 usdcOut);
 
-    /// @notice Emitted when a new token is added to supported tokens
-    /// @param token Address of the token
-    event KipuBank_TokenAdded(address indexed token);
-
-    /// @notice Emitted when a token is removed from supported tokens
-    /// @param token Address of the token
-    event KipuBank_TokenRemoved(address indexed token);
-
     /// @notice Emitted when the contract is paused
     event KipuBank_Paused(address account);
 
@@ -150,8 +150,8 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
     /// @notice Thrown when native transfer fails
     error KipuBank_TransferFailed();
 
-    /// @notice Thrown when token is not supported
-    error KipuBank_TokenNotSupported(address token);
+    /// @notice Thrown when token doesn't have a valid Uniswap V2 pair with USDC
+    error KipuBank_NoUniswapPair(address token);
 
     /// @notice Thrown when contract is paused
     error KipuBank_ContractPaused();
@@ -176,39 +176,30 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
         _;
     }
 
-    /// @notice Reverts if token is not supported
-    modifier onlySupportedToken(address token) {
-        if (!s_supportedTokens[token]) revert KipuBank_TokenNotSupported(token);
-        _;
-    }
-
     // ============ CONSTRUCTOR ============
 
     /// @notice Constructor sets immutable bank parameters and initializes access control
     /// @param _usdcToken Address of USDC token for internal accounting
-    /// @param _ethUsdPriceFeed Address of Chainlink ETH/USD price feed
     /// @param _uniswapRouter Address of Uniswap V2 Router
     /// @param _bankCap Maximum total USDC value the bank may hold (6 decimals)
     /// @param _maxWithdrawalPerTx Maximum USDC value withdrawable in one tx (6 decimals)
     /// @param _admin Address to be granted admin role
     constructor(
         address _usdcToken,
-        address _ethUsdPriceFeed,
         address _uniswapRouter,
         uint256 _bankCap,
         uint256 _maxWithdrawalPerTx,
         address _admin
     ) {
         if (_usdcToken == address(0)) revert KipuBank_ZeroAddress();
-        if (_ethUsdPriceFeed == address(0)) revert KipuBank_ZeroAddress();
         if (_uniswapRouter == address(0)) revert KipuBank_ZeroAddress();
         if (_bankCap == 0) revert KipuBank_NonPositiveAmount();
         if (_maxWithdrawalPerTx == 0) revert KipuBank_NonPositiveAmount();
         if (_admin == address(0)) revert KipuBank_ZeroAddress();
 
         i_usdcToken = _usdcToken;
-        i_ethUsdPriceFeed = AggregatorV3Interface(_ethUsdPriceFeed);
         i_uniswapRouter = IUniswapV2Router02(_uniswapRouter);
+        i_uniswapFactory = IUniswapV2Factory(i_uniswapRouter.factory());
         i_weth = i_uniswapRouter.WETH();
         i_bankCap = _bankCap;
         i_maxWithdrawalPerTx = _maxWithdrawalPerTx;
@@ -217,10 +208,6 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
         _grantRole(DEFAULT_ADMIN_ROLE, _admin);
         _grantRole(ADMIN_ROLE, _admin);
         _grantRole(OPERATOR_ROLE, _admin);
-
-        // Initialize supported tokens
-        s_supportedTokens[NATIVE_TOKEN] = true; // ETH
-        s_supportedTokens[_usdcToken] = true; // USDC
     }
 
     // ============ EXTERNAL FUNCTIONS ============
@@ -241,13 +228,18 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
     /// @param token Address of the ERC-20 token to deposit
     /// @param amount Amount of tokens to deposit
     /// @dev Emits {KipuBank_Deposit} event
+    /// @dev Automatically checks if token has a valid Uniswap V2 pair with USDC
     function depositToken(address token, uint256 amount)
         external
         nonReentrant
         whenNotPaused
         onlyPositiveAmount(amount)
-        onlySupportedToken(token)
     {
+        // Check if token has a valid Uniswap V2 pair (unless it's USDC itself)
+        if (token != i_usdcToken) {
+            _validateUniswapPair(token);
+        }
+        
         // Transfer tokens from user to this contract
         IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
 
@@ -295,30 +287,6 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
 
     // ============ ADMIN FUNCTIONS ============
 
-    /// @notice Add a new supported token
-    /// @param token Address of the token to add
-    /// @dev Only callable by admin role
-    function addSupportedToken(address token) external onlyRole(ADMIN_ROLE) {
-        if (token == address(0)) revert KipuBank_ZeroAddress();
-        if (s_supportedTokens[token]) revert KipuBank_NonPositiveAmount();
-
-        s_supportedTokens[token] = true;
-
-        emit KipuBank_TokenAdded(token);
-    }
-
-    /// @notice Remove a supported token
-    /// @param token Address of the token to remove
-    /// @dev Only callable by admin role
-    function removeSupportedToken(address token) external onlyRole(ADMIN_ROLE) {
-        if (!s_supportedTokens[token]) revert KipuBank_NonPositiveAmount();
-        if (token == i_usdcToken) revert KipuBank_NonPositiveAmount(); // Cannot remove USDC
-
-        s_supportedTokens[token] = false;
-
-        emit KipuBank_TokenRemoved(token);
-    }
-
     /// @notice Pause the contract
     /// @dev Only callable by admin role
     function pause() external onlyRole(ADMIN_ROLE) {
@@ -347,9 +315,6 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
 
         emit KipuBank_EmergencyWithdraw(token, amount, to);
     }
-
-    /// @notice Update slippage tolerance (future enhancement placeholder)
-    /// @dev This function is reserved for future implementation
 
     // ============ VIEW FUNCTIONS ============
 
@@ -391,9 +356,14 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
 
     /// @notice Check if a token is supported
     /// @param token Address of the token to check
-    /// @return supported Whether the token is supported
+    /// @return supported Whether the token is supported (has a valid Uniswap V2 pair)
     function isTokenSupported(address token) external view returns (bool) {
-        return s_supportedTokens[token];
+        if (token == i_usdcToken) return true;
+        if (token == NATIVE_TOKEN) return true; // ETH is always supported via WETH
+        
+        // Check if pair exists in Uniswap V2
+        address pair = i_uniswapFactory.getPair(token, i_usdcToken);
+        return pair != address(0);
     }
 
     /// @notice Get expected USDC output for a token deposit
@@ -514,6 +484,15 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
             ++s_totalNumberOfDeposits;
         }
         s_currentBankBalanceUsdc = newBankBalanceUsdc;
+    }
+    
+    /// @notice Validate that a token has a valid Uniswap V2 pair with USDC
+    /// @param token Address of the token to validate
+    function _validateUniswapPair(address token) internal view {
+        address pair = i_uniswapFactory.getPair(token, i_usdcToken);
+        if (pair == address(0)) {
+            revert KipuBank_NoUniswapPair(token);
+        }
     }
 
     /// @notice Performs a safe low-level ETH transfer

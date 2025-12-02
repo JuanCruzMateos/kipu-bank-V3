@@ -7,7 +7,6 @@ import {KipuBankV3} from "../src/KipuBankV3.sol";
 contract DeployKipuBankV3 is Script {
     // Sepolia addresses
     address constant SEPOLIA_USDC = 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238; // Sepolia USDC
-    address constant SEPOLIA_ETH_USD_PRICE_FEED = 0x694AA1769357215DE4FAC081bf1f309aDC325306; // Chainlink ETH/USD
     address constant SEPOLIA_UNISWAP_V2_ROUTER = 0xC532a74256D3Db42D0Bf7a0400fEFDbad7694008; // Uniswap V2 Router
 
     // Bank parameters
@@ -19,7 +18,7 @@ contract DeployKipuBankV3 is Script {
         uint256 deployerPrivateKey = vm.envUint("PRIVATE_KEY");
         address deployer = vm.addr(deployerPrivateKey);
 
-        console.log("Deploying KipuBankV3 to Sepolia...");
+        console.log("Deploying KipuBankV3.1.0 to Sepolia...");
         console.log("Deployer address:", deployer);
         console.log("Deployer balance:", deployer.balance);
 
@@ -27,7 +26,6 @@ contract DeployKipuBankV3 is Script {
 
         KipuBankV3 kipuBank = new KipuBankV3(
             SEPOLIA_USDC,
-            SEPOLIA_ETH_USD_PRICE_FEED,
             SEPOLIA_UNISWAP_V2_ROUTER,
             BANK_CAP,
             MAX_WITHDRAWAL_PER_TX,

@@ -106,18 +106,38 @@ contract MockAggregatorV3 {
     }
 }
 
+// Mock Uniswap V2 Factory
+contract MockUniswapV2Factory {
+    mapping(address => mapping(address => address)) public pairs;
+    
+    function setPair(address tokenA, address tokenB, address pair) external {
+        pairs[tokenA][tokenB] = pair;
+        pairs[tokenB][tokenA] = pair;
+    }
+    
+    function getPair(address tokenA, address tokenB) external view returns (address) {
+        return pairs[tokenA][tokenB];
+    }
+}
+
 // Mock Uniswap V2 Router
 contract MockUniswapV2Router {
     MockUSDC public usdc;
     address public weth;
+    MockUniswapV2Factory private _factory;
 
-    constructor(address _usdc) {
+    constructor(address _usdc, address factoryAddr) {
         usdc = MockUSDC(_usdc);
+        _factory = MockUniswapV2Factory(factoryAddr);
         weth = address(this); // Use self as WETH for testing
     }
 
     function WETH() external view returns (address) {
         return weth;
+    }
+    
+    function factory() external view returns (address) {
+        return address(_factory);
     }
 
     function swapExactETHForTokens(uint256 amountOutMin, address[] calldata path, address to, uint256)
@@ -188,6 +208,7 @@ contract KipuBankV3Test is Test {
     MockERC20 public token;
     MockAggregatorV3 public priceFeed;
     MockUniswapV2Router public router;
+    MockUniswapV2Factory public factory;
 
     address public admin = address(this);
     address public user1 = address(0x1);
@@ -206,8 +227,6 @@ contract KipuBankV3Test is Test {
         uint256 totalBalanceUsdc
     );
     event KipuBank_Withdraw(address indexed client, uint256 amount, uint256 totalBalanceUsdc);
-    event KipuBank_TokenAdded(address indexed token);
-    event KipuBank_TokenRemoved(address indexed token);
     event KipuBank_Paused(address account);
     event KipuBank_Unpaused(address account);
 
@@ -216,13 +235,18 @@ contract KipuBankV3Test is Test {
         usdc = new MockUSDC();
         token = new MockERC20();
         priceFeed = new MockAggregatorV3();
-        router = new MockUniswapV2Router(address(usdc));
+        factory = new MockUniswapV2Factory();
+        router = new MockUniswapV2Router(address(usdc), address(factory));
 
         // Set ETH price to $2000
         priceFeed.setPrice(2000e8);
+        
+        // Set up Uniswap pairs
+        factory.setPair(router.WETH(), address(usdc), address(0x1234)); // ETH-USDC pair
+        factory.setPair(address(token), address(usdc), address(0x5678)); // Token-USDC pair
 
         // Deploy KipuBankV3
-        bank = new KipuBankV3(address(usdc), address(priceFeed), address(router), BANK_CAP, MAX_WITHDRAWAL, admin);
+        bank = new KipuBankV3(address(usdc), address(router), BANK_CAP, MAX_WITHDRAWAL, admin);
 
         // Fund users with ETH
         vm.deal(user1, 100 ether);
@@ -253,24 +277,21 @@ contract KipuBankV3Test is Test {
 
     function testConstructorRevertsWithZeroAddress() public {
         vm.expectRevert(KipuBankV3.KipuBank_ZeroAddress.selector);
-        new KipuBankV3(address(0), address(priceFeed), address(router), BANK_CAP, MAX_WITHDRAWAL, admin);
+        new KipuBankV3(address(0), address(router), BANK_CAP, MAX_WITHDRAWAL, admin);
 
         vm.expectRevert(KipuBankV3.KipuBank_ZeroAddress.selector);
-        new KipuBankV3(address(usdc), address(0), address(router), BANK_CAP, MAX_WITHDRAWAL, admin);
+        new KipuBankV3(address(usdc), address(0), BANK_CAP, MAX_WITHDRAWAL, admin);
 
         vm.expectRevert(KipuBankV3.KipuBank_ZeroAddress.selector);
-        new KipuBankV3(address(usdc), address(priceFeed), address(0), BANK_CAP, MAX_WITHDRAWAL, admin);
-
-        vm.expectRevert(KipuBankV3.KipuBank_ZeroAddress.selector);
-        new KipuBankV3(address(usdc), address(priceFeed), address(router), BANK_CAP, MAX_WITHDRAWAL, address(0));
+        new KipuBankV3(address(usdc), address(router), BANK_CAP, MAX_WITHDRAWAL, address(0));
     }
 
     function testConstructorRevertsWithZeroAmount() public {
         vm.expectRevert(KipuBankV3.KipuBank_NonPositiveAmount.selector);
-        new KipuBankV3(address(usdc), address(priceFeed), address(router), 0, MAX_WITHDRAWAL, admin);
+        new KipuBankV3(address(usdc), address(router), 0, MAX_WITHDRAWAL, admin);
 
         vm.expectRevert(KipuBankV3.KipuBank_NonPositiveAmount.selector);
-        new KipuBankV3(address(usdc), address(priceFeed), address(router), BANK_CAP, 0, admin);
+        new KipuBankV3(address(usdc), address(router), BANK_CAP, 0, admin);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -360,9 +381,6 @@ contract KipuBankV3Test is Test {
     //////////////////////////////////////////////////////////////*/
 
     function testDepositToken() public {
-        // Add token to supported list
-        bank.addSupportedToken(address(token));
-
         uint256 depositAmount = 10e18;
         uint256 expectedUsdc = 100e6; // 10 tokens * 10 USDC/token
 
@@ -399,18 +417,20 @@ contract KipuBankV3Test is Test {
     }
 
     function testDepositTokenRevertsWhenNotSupported() public {
+        // Create a new token without setting up a Uniswap pair
+        MockERC20 unsupportedToken = new MockERC20();
+        unsupportedToken.mint(user1, 10e18);
+        
         vm.startPrank(user1);
-        token.approve(address(bank), 10e18);
+        unsupportedToken.approve(address(bank), 10e18);
 
-        vm.expectRevert(abi.encodeWithSelector(KipuBankV3.KipuBank_TokenNotSupported.selector, address(token)));
-        bank.depositToken(address(token), 10e18);
+        vm.expectRevert(abi.encodeWithSelector(KipuBankV3.KipuBank_NoUniswapPair.selector, address(unsupportedToken)));
+        bank.depositToken(address(unsupportedToken), 10e18);
 
         vm.stopPrank();
     }
 
     function testDepositTokenRevertsWhenZero() public {
-        bank.addSupportedToken(address(token));
-
         vm.startPrank(user1);
 
         vm.expectRevert(KipuBankV3.KipuBank_NonPositiveAmount.selector);
@@ -498,43 +518,6 @@ contract KipuBankV3Test is Test {
     /*//////////////////////////////////////////////////////////////
                           ADMIN TESTS
     //////////////////////////////////////////////////////////////*/
-
-    function testAddSupportedToken() public {
-        address newToken = address(0x123);
-
-        vm.expectEmit(true, false, false, false);
-        emit KipuBank_TokenAdded(newToken);
-
-        bank.addSupportedToken(newToken);
-
-        assertTrue(bank.isTokenSupported(newToken));
-    }
-
-    function testAddSupportedTokenRevertsWhenNotAdmin() public {
-        vm.startPrank(user1);
-
-        vm.expectRevert();
-        bank.addSupportedToken(address(0x123));
-
-        vm.stopPrank();
-    }
-
-    function testRemoveSupportedToken() public {
-        address newToken = address(0x123);
-        bank.addSupportedToken(newToken);
-
-        vm.expectEmit(true, false, false, false);
-        emit KipuBank_TokenRemoved(newToken);
-
-        bank.removeSupportedToken(newToken);
-
-        assertFalse(bank.isTokenSupported(newToken));
-    }
-
-    function testRemoveSupportedTokenRevertsForUsdc() public {
-        vm.expectRevert(KipuBankV3.KipuBank_NonPositiveAmount.selector);
-        bank.removeSupportedToken(address(usdc));
-    }
 
     function testPause() public {
         vm.expectEmit(false, false, false, true);
@@ -630,13 +613,14 @@ contract KipuBankV3Test is Test {
     function testIsTokenSupported() public {
         assertTrue(bank.isTokenSupported(address(0))); // ETH
         assertTrue(bank.isTokenSupported(address(usdc))); // USDC
-        assertFalse(bank.isTokenSupported(address(token))); // Not added yet
-
-        bank.addSupportedToken(address(token));
-        assertTrue(bank.isTokenSupported(address(token)));
+        assertTrue(bank.isTokenSupported(address(token))); // Has a pair set up
+        
+        // Create a new token without a pair
+        MockERC20 unsupportedToken = new MockERC20();
+        assertFalse(bank.isTokenSupported(address(unsupportedToken)));
     }
 
-    function testGetExpectedUsdcOut() public {
+    function testGetExpectedUsdcOut() view public {
         // Test ETH -> USDC
         uint256 expectedUsdc = bank.getExpectedUsdcOut(address(0), 1 ether);
         assertEq(expectedUsdc, 2000e6);
@@ -646,7 +630,6 @@ contract KipuBankV3Test is Test {
         assertEq(expectedUsdc, 1000e6);
 
         // Test Token -> USDC
-        bank.addSupportedToken(address(token));
         expectedUsdc = bank.getExpectedUsdcOut(address(token), 10e18);
         assertEq(expectedUsdc, 100e6);
 
