@@ -2,10 +2,10 @@
 pragma solidity 0.8.30;
 
 /**
-    @notice KipuBank V3 - Advanced Multi-Token Banking with Uniswap V2 Integration
-    @author Juan Cruz Mateos
-    @notice This contract is for educational purposes. DO NOT USE IN PRODUCTION.
-    @dev This contract is a banking system that allows users to deposit and withdraw USDC using Uniswap V2.
+ *     @notice KipuBank V3 - Advanced Multi-Token Banking with Uniswap V2 Integration
+ *     @author Juan Cruz Mateos
+ *     @notice This contract is for educational purposes. DO NOT USE IN PRODUCTION.
+ *     @dev This contract is a banking system that allows users to deposit and withdraw USDC using Uniswap V2.
  */
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
@@ -31,7 +31,7 @@ interface IUniswapV2Router02 {
     function getAmountsOut(uint256 amountIn, address[] calldata path) external view returns (uint256[] memory amounts);
 
     function WETH() external pure returns (address);
-    
+
     function factory() external pure returns (address);
 }
 
@@ -39,7 +39,6 @@ interface IUniswapV2Router02 {
 interface IUniswapV2Factory {
     function getPair(address tokenA, address tokenB) external view returns (address pair);
 }
-
 
 contract KipuBankV3 is AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -60,19 +59,19 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
 
     /// @notice Uniswap V2 Router address
     IUniswapV2Router02 public immutable i_uniswapRouter;
-    
+
     /// @notice Uniswap V2 Factory address
     IUniswapV2Factory public immutable i_uniswapFactory;
-    
+
     /// @notice WETH token address
     address public immutable i_weth;
 
     /// @notice Slippage tolerance in basis points (e.g., 50 = 0.5%)
     uint256 public constant SLIPPAGE_TOLERANCE_BPS = 50;
-    
+
     /// @notice Maximum bank cap in USDC (6 decimals)
     uint256 public immutable i_bankCap;
-    
+
     /// @notice Maximum withdrawal per transaction in USDC (6 decimals)
     uint256 public immutable i_maxWithdrawalPerTx;
 
@@ -80,16 +79,16 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
 
     /// @notice User balances in USDC
     mapping(address => uint256) private s_balances;
-    
+
     /// @notice Total number of deposits
     uint128 private s_totalNumberOfDeposits;
-    
+
     /// @notice Total number of withdrawals
     uint128 private s_totalNumberOfWithdrawals;
-    
+
     /// @notice Current bank balance in USDC
     uint256 private s_currentBankBalanceUsdc;
-    
+
     /// @notice Whether the contract is paused
     bool private s_paused;
 
@@ -239,7 +238,7 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
         if (token != i_usdcToken) {
             _validateUniswapPair(token);
         }
-        
+
         // Transfer tokens from user to this contract
         IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
 
@@ -360,7 +359,7 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
     function isTokenSupported(address token) external view returns (bool) {
         if (token == i_usdcToken) return true;
         if (token == NATIVE_TOKEN) return true; // ETH is always supported via WETH
-        
+
         // Check if pair exists in Uniswap V2
         address pair = i_uniswapFactory.getPair(token, i_usdcToken);
         return pair != address(0);
@@ -485,7 +484,7 @@ contract KipuBankV3 is AccessControl, ReentrancyGuard {
         }
         s_currentBankBalanceUsdc = newBankBalanceUsdc;
     }
-    
+
     /// @notice Validate that a token has a valid Uniswap V2 pair with USDC
     /// @param token Address of the token to validate
     function _validateUniswapPair(address token) internal view {

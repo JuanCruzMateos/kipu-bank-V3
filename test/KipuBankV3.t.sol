@@ -109,12 +109,12 @@ contract MockAggregatorV3 {
 // Mock Uniswap V2 Factory
 contract MockUniswapV2Factory {
     mapping(address => mapping(address => address)) public pairs;
-    
+
     function setPair(address tokenA, address tokenB, address pair) external {
         pairs[tokenA][tokenB] = pair;
         pairs[tokenB][tokenA] = pair;
     }
-    
+
     function getPair(address tokenA, address tokenB) external view returns (address) {
         return pairs[tokenA][tokenB];
     }
@@ -135,7 +135,7 @@ contract MockUniswapV2Router {
     function WETH() external view returns (address) {
         return weth;
     }
-    
+
     function factory() external view returns (address) {
         return address(_factory);
     }
@@ -240,7 +240,7 @@ contract KipuBankV3Test is Test {
 
         // Set ETH price to $2000
         priceFeed.setPrice(2000e8);
-        
+
         // Set up Uniswap pairs
         factory.setPair(router.WETH(), address(usdc), address(0x1234)); // ETH-USDC pair
         factory.setPair(address(token), address(usdc), address(0x5678)); // Token-USDC pair
@@ -420,7 +420,7 @@ contract KipuBankV3Test is Test {
         // Create a new token without setting up a Uniswap pair
         MockERC20 unsupportedToken = new MockERC20();
         unsupportedToken.mint(user1, 10e18);
-        
+
         vm.startPrank(user1);
         unsupportedToken.approve(address(bank), 10e18);
 
@@ -614,13 +614,13 @@ contract KipuBankV3Test is Test {
         assertTrue(bank.isTokenSupported(address(0))); // ETH
         assertTrue(bank.isTokenSupported(address(usdc))); // USDC
         assertTrue(bank.isTokenSupported(address(token))); // Has a pair set up
-        
+
         // Create a new token without a pair
         MockERC20 unsupportedToken = new MockERC20();
         assertFalse(bank.isTokenSupported(address(unsupportedToken)));
     }
 
-    function testGetExpectedUsdcOut() view public {
+    function testGetExpectedUsdcOut() public view {
         // Test ETH -> USDC
         uint256 expectedUsdc = bank.getExpectedUsdcOut(address(0), 1 ether);
         assertEq(expectedUsdc, 2000e6);
